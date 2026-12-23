@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest, macos-latest]
+        os: [ubuntu-22.04, windows-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -44,7 +44,7 @@ jobs:
             args: ""
           - platform: windows-latest
             args: ""
-          - platform: macos-latest
+          - platform: macos-15-intel   # Intel Macs are easier to get than Apple Silicon ones; still builds a universal app
             args: "--target universal-apple-darwin"
     runs-on: ${{ matrix.platform }}
     steps:
@@ -78,7 +78,7 @@ jobs:
           releaseDraft: true
 
       - name: Keep installers as workflow artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v5
         with:
           name: harpocrates-${{ matrix.platform }}
           path: |
