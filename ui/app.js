@@ -305,7 +305,7 @@ $("#dec-pass").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$(
 function updateDecrypt() {
   $("#dec-output").textContent = state.decOutput || "—";
   $("#dec-output-change").disabled = !state.decInput;
-  $("#dec-go").disabled = !state.decInput || !$("#dec-pass").value;
+  $("#dec-go").disabled = !state.decInput; // keys without a passphrase need none
 }
 $("#dec-go").addEventListener("click", async () => {
   try {

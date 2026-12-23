@@ -22,6 +22,8 @@ use openpgp::types::SymmetricAlgorithm;
 use openpgp::{Cert, Fingerprint, KeyHandle};
 use sequoia_openpgp as openpgp;
 
+mod librepgp;
+
 const POLICY: &StandardPolicy = &StandardPolicy::new();
 
 /// Summary of a key, as shown in the UI.
@@ -352,11 +354,74 @@ pub fn encrypt_file(input: &Path, output: &Path, recipients: &[Cert], armor: boo
     }
 }
 
+/// Try each matching secret key on the PKESK packets until `accept` takes a
+/// session key. Returns the certificate that worked.
+fn unlock_session(
+    secrets: &[Cert],
+    passphrase: &Password,
+    pkesks: &[PKESK],
+    sym_algo: Option<SymmetricAlgorithm>,
+    accept: &mut dyn FnMut(Option<SymmetricAlgorithm>, &SessionKey) -> bool,
+    wrong_passphrase: &mut bool,
+) -> openpgp::Result<Option<Cert>> {
+    for cert in secrets {
+        for ka in cert
+            .keys()
+            .secret()
+            .with_policy(POLICY, None)
+            .supported()
+            .for_storage_encryption()
+            .for_transport_encryption()
+        {
+            for pkesk in pkesks {
+                let matches = pkesk
+                    .recipient()
+                    .map(|r| r.aliases(&ka.key().key_handle()))
+                    .unwrap_or(true); // anonymous recipient: try it
+                if !matches {
+                    continue;
+                }
+                let key = ka.key().clone();
+                let key = if key.has_unencrypted_secret() {
+                    key
+                } else {
+                    match key.decrypt_secret(passphrase) {
+                        Ok(k) => k,
+                        Err(_) => {
+                            *wrong_passphrase = true;
+                            continue;
+                        }
+                    }
+                };
+                let mut pair = key.into_keypair()?;
+                if let Some((algo, sk)) = pkesk.decrypt(&mut pair, sym_algo) {
+                    if accept(algo, &sk) {
+                        return Ok(Some(cert.clone()));
+                    }
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn no_key_error(has_pkesk: bool, has_skesk: bool, wrong: bool, empty_pass: bool) -> anyhow::Error {
+    if !has_pkesk && has_skesk {
+        anyhow!("This file was encrypted with a shared password, not to a key. Password-only files aren't supported yet.")
+    } else if wrong && empty_pass {
+        anyhow!("Your key is protected. Enter its passphrase.")
+    } else if wrong {
+        anyhow!("Wrong passphrase")
+    } else {
+        anyhow!("None of your secret keys can open this file")
+    }
+}
+
 struct Helper<'a> {
     secrets: &'a [Cert],
     passphrase: Password,
+    passphrase_empty: bool,
     used: Option<Fingerprint>,
-    wrong_passphrase: bool,
 }
 
 impl VerificationHelper for Helper<'_> {
@@ -373,60 +438,74 @@ impl DecryptionHelper for Helper<'_> {
     fn decrypt(
         &mut self,
         pkesks: &[PKESK],
-        _skesks: &[SKESK],
+        skesks: &[SKESK],
         sym_algo: Option<SymmetricAlgorithm>,
         decrypt: &mut dyn FnMut(Option<SymmetricAlgorithm>, &SessionKey) -> bool,
     ) -> openpgp::Result<Option<Cert>> {
-        for cert in self.secrets {
-            for ka in cert
-                .keys()
-                .secret()
-                .with_policy(POLICY, None)
-                .supported()
-                .for_storage_encryption()
-                .for_transport_encryption()
-            {
-                for pkesk in pkesks {
-                    let matches = pkesk
-                        .recipient()
-                        .map(|r| r.aliases(&ka.key().key_handle()))
-                        .unwrap_or(true); // anonymous recipient: try it
-                    if !matches {
-                        continue;
-                    }
-                    let key = ka.key().clone();
-                    let key = if key.has_unencrypted_secret() {
-                        key
-                    } else {
-                        match key.decrypt_secret(&self.passphrase) {
-                            Ok(k) => k,
-                            Err(_) => {
-                                self.wrong_passphrase = true;
-                                continue;
-                            }
-                        }
-                    };
-                    let mut pair = key.into_keypair()?;
-                    if let Some((algo, sk)) = pkesk.decrypt(&mut pair, sym_algo) {
-                        if decrypt(algo, &sk) {
-                            self.used = Some(cert.fingerprint());
-                            return Ok(Some(cert.clone()));
-                        }
-                    }
-                }
+        let mut wrong = false;
+        match unlock_session(self.secrets, &self.passphrase, pkesks, sym_algo, decrypt, &mut wrong)? {
+            Some(cert) => {
+                self.used = Some(cert.fingerprint());
+                Ok(Some(cert))
             }
-        }
-        if self.wrong_passphrase {
-            Err(anyhow!("Wrong passphrase"))
-        } else {
-            Err(anyhow!("None of your secret keys can open this file"))
+            None => Err(no_key_error(!pkesks.is_empty(), !skesks.is_empty(), wrong, self.passphrase_empty)),
         }
     }
 }
 
+/// If `data` is a message using GnuPG's OCB packet (tag 20), return its
+/// key packets and the packet body.
+fn scan_for_ocb(data: &[u8]) -> Result<Option<(Vec<PKESK>, Vec<SKESK>, Vec<u8>)>> {
+    use openpgp::parse::{PacketParser, PacketParserResult};
+    use openpgp::packet::{Packet, Tag};
+    let mut pkesks = Vec::new();
+    let mut skesks = Vec::new();
+    let mut ppr = match PacketParser::from_bytes(data) {
+        Ok(p) => p,
+        Err(_) => return Ok(None),
+    };
+    while let PacketParserResult::Some(mut pp) = ppr {
+        let is_ocb = matches!(&pp.packet, Packet::Unknown(u) if u.tag() == Tag::AED);
+        if is_ocb {
+            let body = pp.buffer_unread_content()?.to_vec();
+            return Ok(Some((pkesks, skesks, body)));
+        }
+        match &pp.packet {
+            Packet::PKESK(p) => pkesks.push(p.clone()),
+            Packet::SKESK(s) => skesks.push(s.clone()),
+            Packet::SEIP(_) => return Ok(None), // standard message
+            _ => {}
+        }
+        ppr = match pp.next() {
+            Ok((_, next)) => next,
+            Err(_) => return Ok(None),
+        };
+    }
+    Ok(None)
+}
+
+/// Write the literal data inside a decrypted inner message.
+fn write_literal(inner: &[u8], output: &mut dyn Write) -> Result<()> {
+    use openpgp::parse::{PacketParser, PacketParserResult};
+    use openpgp::packet::Packet;
+    let mut ppr = PacketParser::from_bytes(inner)?;
+    let mut found = false;
+    while let PacketParserResult::Some(mut pp) = ppr {
+        if let Packet::Literal(_) = pp.packet {
+            io::copy(&mut pp, output)?;
+            found = true;
+        }
+        ppr = pp.recurse()?.1;
+    }
+    if !found {
+        bail!("No file contents found in the decrypted message");
+    }
+    Ok(())
+}
+
 /// Decrypt `input` using any matching secret key in `secrets`.
 pub fn decrypt_stream<R: Read + Send + Sync, W: Write>(
-    input: R,
+    mut input: R,
     mut output: W,
     secrets: &[Cert],
     passphrase: &str,
@@ -434,13 +513,44 @@ pub fn decrypt_stream<R: Read + Send + Sync, W: Write>(
     if secrets.is_empty() {
         bail!("You have no secret keys. Generate or import one first.");
     }
+    let mut data = Vec::new();
+    input.read_to_end(&mut data)?;
+    let pw = Password::from(passphrase);
+
+    // GnuPG 2.3+/Kleopatra "OCB" messages: decrypt the packet ourselves.
+    if let Some((pkesks, skesks, body)) = scan_for_ocb(&data)? {
+        let mut inner = None;
+        let mut damaged = None;
+        let mut wrong = false;
+        let mut accept = |_algo: Option<SymmetricAlgorithm>, sk: &SessionKey| match librepgp::decrypt_body(&body, sk) {
+            Ok(plain) => {
+                inner = Some(plain);
+                true
+            }
+            Err(e) => {
+                damaged = Some(e);
+                false
+            }
+        };
+        let cert = unlock_session(secrets, &pw, &pkesks, None, &mut accept, &mut wrong)?;
+        let (Some(cert), Some(inner)) = (cert, inner) else {
+            if let Some(e) = damaged {
+                return Err(e);
+            }
+            return Err(no_key_error(!pkesks.is_empty(), !skesks.is_empty(), wrong, passphrase.is_empty()));
+        };
+        write_literal(&inner, &mut output)?;
+        output.flush()?;
+        return Ok(Some(cert.fingerprint()));
+    }
+
     let helper = Helper {
         secrets,
-        passphrase: Password::from(passphrase),
+        passphrase: pw,
+        passphrase_empty: passphrase.is_empty(),
         used: None,
-        wrong_passphrase: false,
     };
-    let mut dec = DecryptorBuilder::from_reader(input)?
+    let mut dec = DecryptorBuilder::from_bytes(&data)?
         .with_policy(POLICY, None, helper)
         .map_err(|e| anyhow!("{e}"))?;
     io::copy(&mut dec, &mut output)?;
@@ -559,6 +669,34 @@ mod tests {
         encrypt_stream(&b"secret"[..], &mut ct, &[a.clone()], false, None)?;
         let err = decrypt_stream(&ct[..], Vec::new(), &[b], "b").unwrap_err();
         assert!(err.to_string().contains("None of your secret keys"), "{err}");
+        Ok(())
+    }
+
+    /// Files made by GnuPG 2.4 / Kleopatra to GnuPG-made keys use the
+    /// LibrePGP OCB packet. Fixtures: a key without a passphrase, a key with
+    /// passphrase "haspass", and messages encrypted to both by gpg 2.4.4.
+    #[test]
+    fn gnupg24_ocb_messages() -> Result<()> {
+        let nopass = parse_certs(include_bytes!("../tests/fixtures/nopass.sec.asc"))?;
+        let haspass = parse_certs(include_bytes!("../tests/fixtures/haspass.sec.asc"))?;
+        for msg in [&include_bytes!("../tests/fixtures/ocb-mixed.asc")[..], &include_bytes!("../tests/fixtures/ocb-mixed.gpg")[..]] {
+            let mut out = Vec::new();
+            decrypt_stream(msg, &mut out, &nopass, "")?;
+            assert_eq!(out, b"mixed recipients test\n");
+            let mut out = Vec::new();
+            decrypt_stream(msg, &mut out, &haspass, "haspass")?;
+            assert_eq!(out, b"mixed recipients test\n");
+            let e = decrypt_stream(msg, Vec::new(), &haspass, "").unwrap_err();
+            assert!(e.to_string().contains("Enter its passphrase"), "{e}");
+            let e = decrypt_stream(msg, Vec::new(), &haspass, "nope").unwrap_err();
+            assert!(e.to_string().contains("Wrong passphrase"), "{e}");
+        }
+        // Tampering is detected.
+        let mut bad = include_bytes!("../tests/fixtures/ocb-mixed.gpg").to_vec();
+        let n = bad.len();
+        bad[n - 30] ^= 1;
+        let e = decrypt_stream(&bad[..], Vec::new(), &nopass, "").unwrap_err();
+        assert!(e.to_string().contains("damaged"), "{e}");
         Ok(())
     }
 

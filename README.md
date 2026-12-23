@@ -39,10 +39,10 @@ npm run dev            # run the app with live reload
 npm run build          # build an .rpm/.deb under target/release/bundle/
 ```
 
-If you only want the installer, use the prebuilt `Harpocrates-0.1.0-1.x86_64.rpm`:
+If you only want the installer, use the prebuilt `Harpocrates-0.1.1-1.x86_64.rpm`:
 
 ```bash
-sudo dnf install ./Harpocrates-0.1.0-1.x86_64.rpm
+sudo dnf install ./Harpocrates-0.1.1-1.x86_64.rpm
 ```
 
 ## Windows and macOS builds
@@ -82,6 +82,8 @@ cargo test -p harpocrates-core
 
 - Unit tests: binary and armored encrypt→decrypt round trips, multiple recipients, a wrong passphrase, a file not addressed to you, and importing a public key without losing the secret one.
 - Interoperability with **GnuPG 2.4** in both directions, binary and armored. A GnuPG secret key imported into Harpocrates decrypts correctly.
+- **Kleopatra / GnuPG 2.4 "OCB" files.** When every recipient's key was made by GnuPG 2.4, GnuPG and Kleopatra encrypt with a newer GnuPG-only format that most other OpenPGP software can't read. Harpocrates decrypts it (see `core/src/librepgp.rs`), with tests covering recipients with and without passphrases, files that also have a shared password, a 5 MB file, and tampering.
+- Keys with no passphrase work: leave the passphrase field empty.
 - The real app was run on Linux, including creating a key through the GUI.
 
 ## Ideas for v0.2

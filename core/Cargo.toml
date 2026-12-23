@@ -1,6 +1,6 @@
 [package]
 name = "harpocrates-core"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "LGPL-2.0-or-later"
 description = "OpenPGP key management and file encryption for Harpocrates"
@@ -9,6 +9,8 @@ description = "OpenPGP key management and file encryption for Harpocrates"
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 sequoia-openpgp = { version = "2", default-features = false, features = ["crypto-rust", "allow-experimental-crypto", "allow-variable-time-crypto", "compression-deflate"] }
+ocb3 = "0.2"
+aes = "0.9"
 
 [dev-dependencies]
 tempfile = "3"
