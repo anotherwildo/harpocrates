@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Harpocrates</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="icon.png" alt="" width="32" height="32" />
+      <div>
+        <div class="brand-name">Harpocrates</div>
+        <div class="brand-sub">PGP keys &amp; file encryption</div>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="keys" role="tab">Keys</button>
+      <button class="tab" data-tab="encrypt" role="tab">Encrypt</button>
+      <button class="tab" data-tab="decrypt" role="tab">Decrypt</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- KEYS -->
+    <section id="tab-keys" class="panel active">
+      <div class="panel-head">
+        <h1>Your keyring</h1>
+        <div class="actions">
+          <button class="btn" id="btn-paste">Paste key</button>
+          <button class="btn" id="btn-import">Import file…</button>
+          <button class="btn primary" id="btn-new">New key pair</button>
+        </div>
+      </div>
+      <div id="key-list" class="key-list"></div>
+      <p class="hint" id="keys-dir"></p>
+    </section>
+
+    <!-- ENCRYPT -->
+    <section id="tab-encrypt" class="panel">
+      <div class="panel-head"><h1>Encrypt a file</h1></div>
+      <div class="step">
+        <div class="step-num">1</div>
+        <div class="step-body">
+          <label>File to encrypt</label>
+          <div class="dropzone" id="enc-drop">
+            <span id="enc-input-label">Drop a file here or</span>
+            <button class="btn small" id="enc-pick">Choose…</button>
+          </div>
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num">2</div>
+        <div class="step-body">
+          <label>Recipients <span class="muted">— who can open it</span></label>
+          <div id="recipients" class="recipients"></div>
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num">3</div>
+        <div class="step-body">
+          <label>Output</label>
+          <div class="row">
+            <label class="check"><input type="checkbox" id="enc-armor" /> ASCII armor (.asc, for pasting into email)</label>
+          </div>
+          <div class="row">
+            <code class="path" id="enc-output">—</code>
+            <button class="btn small" id="enc-output-change" disabled>Change…</button>
+          </div>
+        </div>
+      </div>
+      <div class="footer-actions">
+        <button class="btn primary big" id="enc-go" disabled>Encrypt</button>
+      </div>
+    </section>
+
+    <!-- DECRYPT -->
+    <section id="tab-decrypt" class="panel">
+      <div class="panel-head"><h1>Decrypt a file</h1></div>
+      <div class="step">
+        <div class="step-num">1</div>
+        <div class="step-body">
+          <label>Encrypted file (.gpg, .pgp, .asc)</label>
+          <div class="dropzone" id="dec-drop">
+            <span id="dec-input-label">Drop a file here or</span>
+            <button class="btn small" id="dec-pick">Choose…</button>
+          </div>
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num">2</div>
+        <div class="step-body">
+          <label for="dec-pass">Passphrase for your secret key</label>
+          <input type="password" id="dec-pass" autocomplete="off" placeholder="Passphrase" />
+        </div>
+      </div>
+      <div class="step">
+        <div class="step-num">3</div>
+        <div class="step-body">
+          <label>Save decrypted file as</label>
+          <div class="row">
+            <code class="path" id="dec-output">—</code>
+            <button class="btn small" id="dec-output-change" disabled>Change…</button>
+          </div>
+        </div>
+      </div>
+      <div class="footer-actions">
+        <button class="btn primary big" id="dec-go" disabled>Decrypt</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- New key dialog -->
+  <dialog id="dlg-new">
+    <form method="dialog" id="form-new">
+      <h2>New key pair</h2>
+      <label>Name <input id="nk-name" autocomplete="off" /></label>
+      <label>Email <input id="nk-email" type="email" autocomplete="off" /></label>
+      <label>Passphrase <input id="nk-pass" type="password" autocomplete="new-password" /></label>
+      <label>Repeat passphrase <input id="nk-pass2" type="password" autocomplete="new-password" /></label>
+      <div class="meter"><div id="nk-meter"></div></div>
+      <div class="grid2">
+        <label>Algorithm
+          <select id="nk-kind">
+            <option value="Cv25519" selected>Curve25519 (recommended)</option>
+            <option value="Rsa4k">RSA 4096 (older software)</option>
+          </select>
+        </label>
+        <label>Expires
+          <select id="nk-years">
+            <option value="2">in 2 years</option>
+            <option value="3" selected>in 3 years</option>
+            <option value="5">in 5 years</option>
+            <option value="0">never</option>
+          </select>
+        </label>
+      </div>
+      <p class="error" id="nk-error"></p>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" id="nk-go" value="ok">Generate</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Paste key dialog -->
+  <dialog id="dlg-paste">
+    <form method="dialog">
+      <h2>Paste a public key</h2>
+      <textarea id="paste-text" rows="12" spellcheck="false" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----"></textarea>
+      <p class="error" id="paste-error"></p>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" id="paste-go" value="ok">Import</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status"></div>
+  <div id="busy" class="busy"><div class="spinner"></div><div id="busy-text">Working…</div></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
