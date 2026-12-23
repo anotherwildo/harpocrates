@@ -15,6 +15,11 @@ on:
 permissions:
   contents: write
 
+# A newer push replaces an older run that's still going.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     strategy:
@@ -23,13 +28,14 @@ jobs:
         os: [ubuntu-22.04, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test -p harpocrates-core
 
+  # Installers build alongside the tests (not after them), so a slow or
+  # unavailable macOS runner for the tests can't block the release.
   build:
-    needs: test
     strategy:
       fail-fast: false
       matrix:
@@ -42,7 +48,7 @@ jobs:
             args: "--target universal-apple-darwin"
     runs-on: ${{ matrix.platform }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Linux system libraries
         if: startsWith(matrix.platform, 'ubuntu')
@@ -55,7 +61,7 @@ jobs:
           targets: ${{ startsWith(matrix.platform, 'macos') && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
       - uses: Swatinem/rust-cache@v2
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
       - run: npm install
