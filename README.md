@@ -22,6 +22,19 @@ Your keys are stored as one armored file per key, readable only by you (`0600` o
 
 Secret keys are always protected by their passphrase, both on disk and in exported backups.
 
+## Install on Linux
+
+From Wildo's package repositories (updates come with the rest of your system):
+
+```bash
+# Fedora
+sudo dnf copr enable anotherwildo/apps && sudo dnf install harpocrates
+# Debian 13 / Ubuntu 26.04 (once: add the repository as shown at https://github.com/anotherwildo/packages)
+sudo apt install harpocrates
+# Arch (once: add the repository as shown at https://github.com/anotherwildo/packages)
+sudo pacman -S harpocrates
+```
+
 ## Run it on Fedora
 
 Install the build dependencies once:

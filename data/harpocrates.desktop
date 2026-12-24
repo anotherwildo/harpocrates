@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Harpocrates
+GenericName=PGP Encryption
+Comment=Create OpenPGP keys and encrypt or decrypt files
+Exec=harpocrates
+Icon=harpocrates
+Terminal=false
+Categories=Utility;Security;
+Keywords=pgp;gpg;openpgp;encrypt;decrypt;keys;sequoia;
