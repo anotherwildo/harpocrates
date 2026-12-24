@@ -66,6 +66,28 @@ jobs:
           node-version: 22
       - run: npm install
 
+      # Tauri signs and notarizes the Mac app when these variables exist. They're
+      # only set once the secrets do, because Tauri fails on empty ones.
+      - name: Apple signing
+        if: startsWith(matrix.platform, 'macos') && github.event_name != 'pull_request'
+        env:
+          APPLE_CERT_P12: ${{ secrets.APPLE_CERT_P12 }}
+          APPLE_CERT_PASSWORD: ${{ secrets.APPLE_CERT_PASSWORD }}
+          APPLE_SIGN_IDENTITY: ${{ secrets.APPLE_SIGN_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          if [ -z "$APPLE_CERT_P12" ]; then echo "No Apple certificate: unsigned build"; exit 0; fi
+          {
+            echo "APPLE_CERTIFICATE=$(echo "$APPLE_CERT_P12" | tr -d '\n')"
+            echo "APPLE_CERTIFICATE_PASSWORD=$APPLE_CERT_PASSWORD"
+            echo "APPLE_SIGNING_IDENTITY=$APPLE_SIGN_IDENTITY"
+            echo "APPLE_ID=$APPLE_ID"
+            echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+            echo "APPLE_PASSWORD=$APPLE_APP_PASSWORD"
+          } >> "$GITHUB_ENV"
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -74,7 +96,7 @@ jobs:
           # Pull requests only build; main and tags update the draft release.
           tagName: ${{ github.event_name != 'pull_request' && 'v__VERSION__' || '' }}
           releaseName: "Harpocrates v__VERSION__"
-          releaseBody: "Installers for Linux (.rpm, .deb, .AppImage), Windows (.msi, .exe) and macOS (universal .dmg). These builds are unsigned: see the README for how to open them the first time."
+          releaseBody: "Installers for Linux (.rpm, .deb, .AppImage), Windows (.msi, .exe) and macOS (universal .dmg). If your system warns you the first time you open it, see the README."
           releaseDraft: true
 
       - name: Keep installers as workflow artifacts
