@@ -1,10 +1,9 @@
 name: Build
 
 # Runs the tests on all three systems for every push, and builds installers
-# for Linux, Windows and macOS. Every push to main (re)builds a DRAFT GitHub
-# Release named after the app version (e.g. v0.1.1) with all installers
-# attached. Publish it from the Releases page to make it public; publishing
-# creates the tag.
+# for Linux, Windows and macOS (in each run's Artifacts). Pushing a version tag
+# (e.g. v0.1.2) also puts them on a DRAFT GitHub Release; publish it from the
+# Releases page to make it public. Pushes to main never touch a release.
 on:
   push:
     branches: [main]
@@ -50,6 +49,15 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          want="$(sed -n 's/^ *"version": "\(.*\)",*/\1/p' src-tauri/tauri.conf.json | head -1)"
+          if [ "$want" != "${GITHUB_REF_NAME#v}" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version $want"; exit 1
+          fi
+
       - name: Linux system libraries
         if: startsWith(matrix.platform, 'ubuntu')
         run: |
@@ -93,8 +101,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: ${{ matrix.args }}
-          # Pull requests only build; main and tags update the draft release.
-          tagName: ${{ github.event_name != 'pull_request' && 'v__VERSION__' || '' }}
+          # Only version tags make a release; everything else just builds.
+          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
           releaseName: "Harpocrates v__VERSION__"
           releaseBody: "Installers for Linux (.rpm, .deb, .AppImage), Windows (.msi, .exe) and macOS (universal .dmg). If your system warns you the first time you open it, see the README."
           releaseDraft: true

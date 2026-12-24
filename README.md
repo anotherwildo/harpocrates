@@ -64,7 +64,7 @@ You can't easily build Windows or macOS apps from Linux, so the repository build
 
 1. Push this folder to a GitHub repository.
 2. Every push runs the tests on all three systems and builds installers. Download them from the run's **Artifacts** section: `.msi` and `.exe` for Windows, a universal `.dmg` for Intel and Apple Silicon Macs, and `.deb`, `.rpm` and `.AppImage` for Linux.
-3. Each push to `main` also refreshes a **draft** release named after the version in `src-tauri/tauri.conf.json` (for example `v0.1.1`), with every installer attached. To make it public, open **Releases** on GitHub, choose the draft, and click **Publish release**. For the next version, bump the version number and push.
+3. To release a version, bump it in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a matching tag (`git tag v0.1.2 && git push origin main v0.1.2`). That makes a **draft** release with every installer attached. To make it public, open **Releases** on GitHub, choose the draft, and click **Publish release**. Pushes to `main` don't change any release.
 
 **Code signing.** These builds are unsigned for now, so you'll see a warning the first time you open them:
 - **Windows:** SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
