@@ -68,9 +68,9 @@ You can't easily build Windows or macOS apps from Linux, so the repository build
 
 **Code signing.** These builds are unsigned for now, so you'll see a warning the first time you open them:
 - **Windows:** SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
-- **macOS:** right-click the app, choose **Open**, then **Open** again. Or run `xattr -cr /Applications/Harpocrates.app`.
+- **macOS:** open it once, then go to **System Settings > Privacy & Security** and click **Open Anyway**. Or run `xattr -cr /Applications/Harpocrates.app`.
 
-To remove these warnings, you need an Apple Developer account (for signing and notarization) and a Windows code-signing certificate. `tauri-action` accepts both as repository secrets.
+To remove these warnings, you need an Apple Developer account (for signing and notarization) and a Windows code-signing certificate. The Mac side is ready: the build signs and notarizes once the `APPLE_CERT_P12`, `APPLE_CERT_PASSWORD`, `APPLE_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` repository secrets exist.
 
 ## Project layout
 
