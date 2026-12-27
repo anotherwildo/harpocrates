@@ -66,11 +66,11 @@ You can't easily build Windows or macOS apps from Linux, so the repository build
 2. Every push runs the tests on all three systems and builds installers. Download them from the run's **Artifacts** section: `.msi` and `.exe` for Windows, a universal `.dmg` for Intel and Apple Silicon Macs, and `.deb`, `.rpm` and `.AppImage` for Linux.
 3. To release a version, bump it in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a matching tag (`git tag v0.1.2 && git push origin main v0.1.2`). That makes a **draft** release with every installer attached. To make it public, open **Releases** on GitHub, choose the draft, and click **Publish release**. Pushes to `main` don't change any release.
 
-**Code signing.** These builds are unsigned for now, so you'll see a warning the first time you open them:
+**Code signing.** These builds aren't signed with a paid certificate yet, so you'll see a warning the first time you open them:
 - **Windows:** SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
-- **macOS:** open it once, then go to **System Settings > Privacy & Security** and click **Open Anyway**. Or run `xattr -cr /Applications/Harpocrates.app`.
+- **macOS:** open it once, then go to **System Settings > Privacy & Security** and click **Open Anyway**. If macOS says the app is damaged (0.1.1 can do this on Apple Silicon), run `xattr -cr /Applications/Harpocrates.app` instead.
 
-To remove these warnings, you need an Apple Developer account (for signing and notarization) and a Windows code-signing certificate. The Mac side is ready: the build signs and notarizes once the `APPLE_CERT_P12`, `APPLE_CERT_PASSWORD`, `APPLE_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` repository secrets exist.
+To remove these warnings, you need an Apple Developer account (for signing and notarization) and a Windows code-signing certificate. The Mac side is ready: the build uses a free ad-hoc signature for now, and signs and notarizes once the `APPLE_CERT_P12`, `APPLE_CERT_PASSWORD`, `APPLE_SIGN_IDENTITY`, `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_PASSWORD` repository secrets exist.
 
 ## Project layout
 
