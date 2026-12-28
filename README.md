@@ -64,7 +64,7 @@ You can't easily build Windows or macOS apps from Linux, so the repository build
 
 1. Push this folder to a GitHub repository.
 2. Every push runs the tests on all three systems and builds installers. Download them from the run's **Artifacts** section: `.msi` and `.exe` for Windows, a universal `.dmg` for Intel and Apple Silicon Macs, and `.deb`, `.rpm` and `.AppImage` for Linux.
-3. To release a version, bump it in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a matching tag (`git tag v0.2.0 && git push origin main v0.2.0`). That makes a **draft** release with every installer attached. To make it public, open **Releases** on GitHub, choose the draft, and click **Publish release**. Publishing also starts the Fedora Copr build. Pushes to `main` don't change any release.
+3. To release a version, raise it in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` and push to `main`. That makes a **draft** release with every installer attached, and later pushes update the draft. To make it public, open **Releases** on GitHub, choose the draft, and click **Publish release**. Publishing creates the version tag, which the Fedora, Debian and Arch packages follow, so don't push the tag yourself. After that, pushes to `main` don't change the release.
 
 **Code signing.** These builds aren't signed with a paid certificate yet, so you'll see a warning the first time you open them:
 - **Windows:** SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.

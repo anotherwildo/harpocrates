@@ -1,6 +1,6 @@
 # Publishes harpocrates to Fedora Copr (anotherwildo/apps) when a GitHub
-# release is published, or when run by hand from the Actions tab. Pushing a tag
-# only makes a draft release, so nothing reaches Fedora users before that.
+# release is published, or when run by hand from the Actions tab. A draft
+# doesn't start it, so nothing reaches Fedora users before that.
 # Setup (once): add the COPR_CONFIG secret (your ~/.config/copr) and the
 # COPR_PROJECT variable (anotherwildo/apps) to this repository, as for the other apps.
 name: Copr release

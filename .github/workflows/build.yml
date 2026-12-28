@@ -1,13 +1,15 @@
 name: Build
 
 # Runs the tests on all three systems for every push, and builds installers
-# for Linux, Windows and macOS (in each run's Artifacts). Pushing a version tag
-# (e.g. v0.1.2) also puts them on a DRAFT GitHub Release; publish it from the
-# Releases page to make it public. Pushes to main never touch a release.
+# for Linux, Windows and macOS (in each run's Artifacts). A push to main also
+# puts them on a DRAFT GitHub Release while the app's version is new, meaning it
+# has no tag yet. Publishing the draft creates the tag, and from then on pushes
+# leave that release alone until the version is raised again.
+# Don't push the tag by hand: the package repositories (apt, Arch) treat a new
+# tag as released and would ship it before the release is published.
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
 
@@ -49,13 +51,17 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Check the tag matches the version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Is this a new version?
+        id: version
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         shell: bash
         run: |
-          want="$(sed -n 's/^ *"version": "\(.*\)",*/\1/p' src-tauri/tauri.conf.json | head -1)"
-          if [ "$want" != "${GITHUB_REF_NAME#v}" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match version $want"; exit 1
+          tag="v$(sed -n 's/^ *"version": "\(.*\)",*/\1/p' src-tauri/tauri.conf.json | head -1)"
+          found="$(git ls-remote --tags origin "refs/tags/$tag")"
+          if [ -n "$found" ]; then
+            echo "$tag is already released: building only"
+          else
+            echo "draft=$tag" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Linux system libraries
@@ -101,8 +107,8 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           args: ${{ matrix.args }}
-          # Only version tags make a release; everything else just builds.
-          tagName: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          # Only a new version on main makes a draft; everything else just builds.
+          tagName: ${{ steps.version.outputs.draft }}
           releaseName: "Harpocrates v__VERSION__"
           releaseBody: "Installers for Linux (.rpm, .deb, .AppImage), Windows (.msi, .exe) and macOS (universal .dmg). If your system warns you the first time you open it, see the README."
           releaseDraft: true
