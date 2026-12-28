@@ -144,6 +144,76 @@
     </form>
   </dialog>
 
+  <!-- Change expiry dialog -->
+  <dialog id="dlg-expiry">
+    <form method="dialog" id="form-expiry">
+      <h2>Change expiry date</h2>
+      <p class="dlg-text"><strong id="ex-name"></strong><br /><span id="ex-current"></span></p>
+      <label>New expiry, counted from today
+        <select id="ex-years">
+          <option value="1">in 1 year</option>
+          <option value="2">in 2 years</option>
+          <option value="3" selected>in 3 years</option>
+          <option value="5">in 5 years</option>
+          <option value="0">never</option>
+        </select>
+      </label>
+      <label>Passphrase (leave empty if your key has none) <input id="ex-pass" type="password" autocomplete="off" /></label>
+      <p class="dlg-text">Your key and fingerprint stay the same. Afterwards, send your public key again to the people who use it, because their copy still has the old date.</p>
+      <p class="error" id="ex-error"></p>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" id="ex-go" value="ok">Change expiry</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Passphrase dialog -->
+  <dialog id="dlg-pass">
+    <form method="dialog" id="form-pass">
+      <h2 id="pp-title"></h2>
+      <p class="dlg-text"><strong id="pp-name"></strong></p>
+      <label id="pp-old-row">Current passphrase <input id="pp-old" type="password" autocomplete="off" /></label>
+      <label>New passphrase <input id="pp-new" type="password" autocomplete="new-password" /></label>
+      <label>Repeat new passphrase <input id="pp-new2" type="password" autocomplete="new-password" /></label>
+      <div class="meter"><div id="pp-meter"></div></div>
+      <p class="dlg-text">This protects the copy in Harpocrates. Backups and copies in other apps keep the passphrase they have now, so make a new backup afterwards.</p>
+      <p class="error" id="pp-error"></p>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" id="pp-go" value="ok">Save passphrase</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Certify dialog -->
+  <dialog id="dlg-certify">
+    <form method="dialog" id="form-certify">
+      <h2>Certify a public key</h2>
+      <p class="dlg-text">Certifying says you're sure this key belongs to the person it names. First compare this fingerprint with them, in person or on a call:</p>
+      <div class="fp dlg-fp" id="ct-fp"></div>
+      <div class="ct-ids" id="ct-ids"></div>
+      <div class="grid2">
+        <label>Certify with <select id="ct-signer"></select></label>
+        <label>Certification expires
+          <select id="ct-years">
+            <option value="0" selected>never</option>
+            <option value="1">in 1 year</option>
+            <option value="2">in 2 years</option>
+            <option value="5">in 5 years</option>
+          </select>
+        </label>
+      </div>
+      <label>Passphrase of your key (leave empty if it has none) <input id="ct-pass" type="password" autocomplete="off" /></label>
+      <label class="check"><input type="checkbox" id="ct-share" /> Include my certification when I export this key</label>
+      <p class="error" id="ct-error"></p>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" id="ct-go" value="ok">Certify</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Paste key dialog -->
   <dialog id="dlg-paste">
     <form method="dialog">

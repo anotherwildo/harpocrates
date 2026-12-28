@@ -10,7 +10,7 @@ Harpocrates is a small desktop app built with [Tauri](https://tauri.app) (a Rust
 
 | Tab | What you can do |
 |---|---|
-| **Keys** | Generate a key pair (Curve25519 or RSA-4096, with an optional expiry). Import keys from a file, by drag-and-drop or by pasting text. Copy or export public keys. Back up a secret key. Delete keys. |
+| **Keys** | Generate a key pair (Curve25519 or RSA-4096, with an optional expiry). Import keys from a file, by drag-and-drop or by pasting text. Copy or export public keys. Back up a secret key. Extend or change when your key expires, even after it has expired. Add or change its passphrase. Certify other people's keys after checking their fingerprint. Delete keys. |
 | **Encrypt** | Drop in a file, tick the recipients, choose binary (`.gpg`) or ASCII armor (`.asc`), then encrypt. Your own key is ticked by default so you can always open what you encrypt. |
 | **Decrypt** | Drop in a `.gpg`, `.pgp` or `.asc` file and enter your passphrase. Harpocrates finds the right secret key automatically. |
 
@@ -20,7 +20,7 @@ Your keys are stored as one armored file per key, readable only by you (`0600` o
 - Windows: `%APPDATA%\net.williammaitland.harpocrates\keys\`
 - macOS: `~/Library/Application Support/net.williammaitland.harpocrates/keys/`
 
-Secret keys are always protected by their passphrase, both on disk and in exported backups.
+Secret keys are protected by their passphrase, both on disk and in exported backups. A key imported without a passphrase is marked **No passphrase** until you add one.
 
 ## Install on Linux
 
@@ -101,7 +101,7 @@ cargo test -p harpocrates-core
 - Signing and signature verification (sign while encrypting, and show "signed by …" when decrypting)
 - Encrypting text from the clipboard, not just files
 - Encrypting several files at once, or a whole folder
-- Revocation certificates, and changing a passphrase or expiry date
+- Revocation certificates
 - Optionally reading and writing the GnuPG keyring
 - Looking up keys from a keyserver (keys.openpgp.org, WKD)
 

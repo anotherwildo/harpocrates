@@ -47,6 +47,9 @@ async function loadKeys() {
   renderRecipients();
 }
 
+// Your certification of the name shown for this key, if any.
+const certification = (k) => k.identities.find((i) => i.user_id === k.primary_user_id)?.certification;
+
 function renderKeys() {
   const list = $("#key-list");
   if (!state.keys.length) {
@@ -57,12 +60,17 @@ function renderKeys() {
   list.innerHTML = state.keys.map((k) => {
     const { name, email } = splitUid(k.primary_user_id);
     const expired = k.expires && k.expires < now;
+    const cert = certification(k);
     const badges = [
       k.has_secret ? `<span class="badge secret">Your key · secret + public</span>` : `<span class="badge">Public key</span>`,
       `<span class="badge">${esc(k.algorithm)}</span>`,
       `<span class="badge">Created ${fmtDate(k.created)}</span>`,
       k.expires ? `<span class="badge ${expired ? "bad" : ""}">${expired ? "Expired" : "Expires"} ${fmtDate(k.expires)}</span>` : `<span class="badge">No expiry</span>`,
       k.revoked ? `<span class="badge bad">Revoked</span>` : "",
+      k.has_secret && !k.has_passphrase ? `<span class="badge bad">No passphrase</span>` : "",
+      !cert ? "" : cert.expired
+        ? `<span class="badge bad">Your certification expired ${fmtDate(cert.expires)}</span>`
+        : `<span class="badge good">Certified by you${cert.expires ? ` until ${fmtDate(cert.expires)}` : ""}</span>`,
       !k.can_encrypt && !k.revoked && !expired ? `<span class="badge bad">Can't encrypt</span>` : "",
     ].join("");
     return `<div class="key" data-fp="${k.fingerprint}">
@@ -76,6 +84,9 @@ function renderKeys() {
         <button class="btn small" data-act="copy">Copy public key</button>
         <button class="btn small" data-act="export">Export public…</button>
         ${k.has_secret ? `<button class="btn small" data-act="export-secret">Back up secret…</button>` : ""}
+        ${k.has_secret && !k.revoked ? `<button class="btn small" data-act="expiry">Change expiry…</button>` : ""}
+        ${k.has_secret ? `<button class="btn small" data-act="passphrase">${k.has_passphrase ? "Change" : "Add"} passphrase…</button>` : ""}
+        ${!k.has_secret && !k.revoked && !expired ? `<button class="btn small" data-act="certify">${cert ? "Certify again…" : "Certify…"}</button>` : ""}
         <button class="btn small danger" data-act="delete">Delete</button>
       </div>
     </div>`;
@@ -115,6 +126,15 @@ $("#key-list").addEventListener("click", async (e) => {
         toast(`Secret key backed up to ${baseName(path)}`);
         break;
       }
+      case "expiry":
+        openExpiry(key);
+        break;
+      case "passphrase":
+        openPassphrase(key);
+        break;
+      case "certify":
+        openCertify(key);
+        break;
       case "delete": {
         const msg = key.has_secret
           ? `Delete "${label}" including its SECRET key? Files encrypted to this key can never be opened again unless you have a backup.`
@@ -143,16 +163,18 @@ $("#btn-new").addEventListener("click", () => {
   $("#nk-name").focus();
 });
 $("#nk-pass").addEventListener("input", updateMeter);
+const PASS_RULE = "Use a passphrase of at least 8 characters (a short sentence is best).";
 // Enter in any field means "Generate" (not the first button, Cancel).
 $("#form-new").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("#nk-go").click(); }
 });
-function updateMeter() {
-  const p = $("#nk-pass").value;
+function updateMeter() { drawMeter("#nk-pass", "#nk-meter"); }
+function drawMeter(input, meter) {
+  const p = $(input).value;
   let score = Math.min(p.length / 20, 1) * 60;
   score += [/[a-z]/, /[A-Z]/, /\d/, /[^\w]/, /\s/].filter((r) => r.test(p)).length * 8;
   score = Math.min(score, 100);
-  const m = $("#nk-meter");
+  const m = $(meter);
   m.style.width = `${score}%`;
   m.style.background = score < 40 ? "var(--danger)" : score < 70 ? "var(--gold)" : "var(--ok)";
 }
@@ -163,7 +185,7 @@ $("#nk-go").addEventListener("click", async (e) => {
   const pass = $("#nk-pass").value;
   const err = $("#nk-error");
   if (!name && !email) return (err.textContent = "Enter a name or email.");
-  if (pass.length < 8) return (err.textContent = "Use a passphrase of at least 8 characters (a short sentence is best).");
+  if (pass.length < 8) return (err.textContent = PASS_RULE);
   if (pass !== $("#nk-pass2").value) return (err.textContent = "The passphrases don't match.");
   $("#dlg-new").close();
   try {
@@ -178,6 +200,137 @@ $("#nk-go").addEventListener("click", async (e) => {
     toast(String(e2), "err");
   } finally {
     $("#nk-pass").value = $("#nk-pass2").value = "";
+  }
+});
+
+// Change expiry
+function openExpiry(key) {
+  const { name, email } = splitUid(key.primary_user_id);
+  state.expiryFp = key.fingerprint;
+  $("#ex-name").textContent = email ? `${name} <${email}>` : name;
+  $("#ex-current").textContent = !key.expires ? "Doesn't expire now"
+    : `${key.expires < Date.now() / 1000 ? "Expired" : "Expires"} ${fmtDate(key.expires)}`;
+  $("#ex-years").value = "3";
+  $("#ex-pass").value = $("#ex-error").textContent = "";
+  $("#dlg-expiry").showModal();
+  $("#ex-pass").focus();
+}
+$("#form-expiry").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("#ex-go").click(); }
+});
+$("#dlg-expiry").addEventListener("close", () => ($("#ex-pass").value = ""));
+$("#ex-go").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const go = $("#ex-go");
+  if (go.disabled) return;
+  $("#ex-error").textContent = "";
+  go.disabled = true;
+  try {
+    const info = await invoke("set_expiration", {
+      fingerprint: state.expiryFp, passphrase: $("#ex-pass").value, yearsValid: Number($("#ex-years").value) || null,
+    });
+    $("#dlg-expiry").close();
+    await loadKeys();
+    toast(`${info.expires ? `Key now expires ${fmtDate(info.expires)}` : "Key no longer expires"}. Share your public key again.`);
+  } catch (err) {
+    $("#ex-error").textContent = String(err);
+  } finally {
+    go.disabled = false;
+  }
+});
+
+// Add or change a passphrase
+function updatePassMeter() { drawMeter("#pp-new", "#pp-meter"); }
+function clearPassphrases() {
+  ["#pp-old", "#pp-new", "#pp-new2"].forEach((s) => ($(s).value = ""));
+  updatePassMeter();
+}
+function openPassphrase(key) {
+  state.passFp = key.fingerprint;
+  $("#pp-title").textContent = key.has_passphrase ? "Change passphrase" : "Add a passphrase";
+  $("#pp-name").textContent = key.primary_user_id;
+  $("#pp-old-row").hidden = !key.has_passphrase;
+  $("#pp-error").textContent = "";
+  clearPassphrases();
+  $("#dlg-pass").showModal();
+  $(key.has_passphrase ? "#pp-old" : "#pp-new").focus();
+}
+$("#pp-new").addEventListener("input", updatePassMeter);
+$("#form-pass").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("#pp-go").click(); }
+});
+$("#dlg-pass").addEventListener("close", clearPassphrases);
+$("#pp-go").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const go = $("#pp-go");
+  const err = $("#pp-error");
+  const next = $("#pp-new").value;
+  if (go.disabled) return;
+  if (next.length < 8) return (err.textContent = PASS_RULE);
+  if (next !== $("#pp-new2").value) return (err.textContent = "The passphrases don't match.");
+  err.textContent = "";
+  go.disabled = true;
+  try {
+    await invoke("set_passphrase", { fingerprint: state.passFp, current: $("#pp-old").value, new: next });
+    $("#dlg-pass").close();
+    await loadKeys();
+    toast("Passphrase saved. Make a new backup of your secret key.");
+  } catch (e2) {
+    err.textContent = String(e2);
+  } finally {
+    go.disabled = false;
+  }
+});
+
+// Certify someone's key
+function openCertify(key) {
+  const now = Date.now() / 1000;
+  const mine = state.keys.filter((k) => k.has_secret && !k.revoked && !(k.expires && k.expires < now));
+  if (!mine.length) return toast("To certify keys, you need a key pair of your own that hasn't expired.", "err");
+  state.certifyFp = key.fingerprint;
+  $("#ct-fp").textContent = fmtFp(key.fingerprint);
+  $("#ct-ids").innerHTML = key.identities.filter((i) => !i.revoked).map((i) => {
+    const c = i.certification;
+    const note = !c ? "" : c.expired ? " (your certification expired)" : " (certified by you)";
+    return `<label class="check"><input type="checkbox" value="${esc(i.user_id)}" checked /> <span>${esc(i.user_id)}<span class="muted">${note}</span></span></label>`;
+  }).join("");
+  $("#ct-signer").innerHTML = mine.map((k) => `<option value="${k.fingerprint}">${esc(k.primary_user_id)}</option>`).join("");
+  const before = certification(key)?.by;
+  if (mine.some((k) => k.fingerprint === before)) $("#ct-signer").value = before;
+  $("#ct-years").value = "0";
+  $("#ct-share").checked = false;
+  $("#ct-pass").value = $("#ct-error").textContent = "";
+  $("#dlg-certify").showModal();
+  $("#ct-pass").focus();
+}
+$("#form-certify").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("#ct-go").click(); }
+});
+$("#dlg-certify").addEventListener("close", () => ($("#ct-pass").value = ""));
+$("#ct-go").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const go = $("#ct-go");
+  if (go.disabled) return;
+  $("#ct-error").textContent = "";
+  go.disabled = true;
+  try {
+    await invoke("certify_key", {
+      fingerprint: state.certifyFp,
+      signer: $("#ct-signer").value,
+      passphrase: $("#ct-pass").value,
+      options: {
+        userIds: [...document.querySelectorAll("#ct-ids input:checked")].map((i) => i.value),
+        yearsValid: Number($("#ct-years").value) || null,
+        share: $("#ct-share").checked,
+      },
+    });
+    $("#dlg-certify").close();
+    await loadKeys();
+    toast("Key certified");
+  } catch (err) {
+    $("#ct-error").textContent = String(err);
+  } finally {
+    go.disabled = false;
   }
 });
 
