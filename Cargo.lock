@@ -1739,7 +1739,7 @@ dependencies = [
 
 [[package]]
 name = "harpocrates"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "harpocrates-core",
  "serde",
@@ -1751,7 +1751,7 @@ dependencies = [
 
 [[package]]
 name = "harpocrates-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "aes 0.9.4",
  "anyhow",

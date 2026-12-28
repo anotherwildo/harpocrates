@@ -6,7 +6,7 @@ Harpocrates is a small desktop app built with [Tauri](https://tauri.app) (a Rust
 
 ![Harpocrates keyring](docs/screenshot-keys.png)
 
-## What it does (v0.1)
+## What it does
 
 | Tab | What you can do |
 |---|---|
@@ -52,10 +52,10 @@ npm run dev            # run the app with live reload
 npm run build          # build an .rpm/.deb under target/release/bundle/
 ```
 
-If you only want the installer, use the prebuilt `Harpocrates-0.1.1-1.x86_64.rpm`:
+If you only want the installer, use the prebuilt `Harpocrates-0.2.0-1.x86_64.rpm`:
 
 ```bash
-sudo dnf install ./Harpocrates-0.1.1-1.x86_64.rpm
+sudo dnf install ./Harpocrates-0.2.0-1.x86_64.rpm
 ```
 
 ## Windows and macOS builds
@@ -64,7 +64,7 @@ You can't easily build Windows or macOS apps from Linux, so the repository build
 
 1. Push this folder to a GitHub repository.
 2. Every push runs the tests on all three systems and builds installers. Download them from the run's **Artifacts** section: `.msi` and `.exe` for Windows, a universal `.dmg` for Intel and Apple Silicon Macs, and `.deb`, `.rpm` and `.AppImage` for Linux.
-3. To release a version, bump it in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml`, then push a matching tag (`git tag v0.1.2 && git push origin main v0.1.2`). That makes a **draft** release with every installer attached. To make it public, open **Releases** on GitHub, choose the draft, and click **Publish release**. Pushes to `main` don't change any release.
+3. To release a version, raise it in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` and push to `main`. That makes a **draft** release with every installer attached, and later pushes update the draft. To make it public, open **Releases** on GitHub, choose the draft, and click **Publish release**. Publishing creates the version tag, which the Fedora, Debian and Arch packages follow, so don't push the tag yourself. After that, pushes to `main` don't change the release.
 
 **Code signing.** These builds aren't signed with a paid certificate yet, so you'll see a warning the first time you open them:
 - **Windows:** SmartScreen says "Windows protected your PC". Click **More info**, then **Run anyway**.
@@ -96,7 +96,7 @@ cargo test -p harpocrates-core
 - Keys with no passphrase work: leave the passphrase field empty.
 - The real app was run on Linux, including creating a key through the GUI.
 
-## Ideas for v0.2
+## Ideas for later
 
 - Signing and signature verification (sign while encrypting, and show "signed by …" when decrypting)
 - Encrypting text from the clipboard, not just files
