@@ -38,8 +38,28 @@ pub struct KeyInfo {
     pub expires: Option<u64>,
     pub algorithm: String,
     pub has_secret: bool,
+    /// Whether a passphrase protects the secret key.
+    pub has_passphrase: bool,
     pub can_encrypt: bool,
     pub revoked: bool,
+    pub identities: Vec<Identity>,
+}
+
+/// One user ID on a key, and whether you have certified it.
+#[derive(Debug, Clone, Serialize)]
+pub struct Identity {
+    pub user_id: String,
+    pub revoked: bool,
+    /// Your newest certification, if any. Only filled in by [`Keystore::list`].
+    pub certification: Option<Certification>,
+}
+
+/// A certification of someone's user ID made by one of your keys.
+#[derive(Debug, Clone, Serialize)]
+pub struct Certification {
+    pub by: String,
+    pub expires: Option<u64>,
+    pub expired: bool,
 }
 
 /// Result of decrypting a file.
@@ -115,8 +135,20 @@ pub fn key_info(cert: &Cert) -> KeyInfo {
         expires,
         algorithm,
         has_secret: cert.is_tsk(),
+        has_passphrase: cert.keys().secret().any(|ka| secret_state(ka.key().secret()) == SecretState::Locked),
         can_encrypt,
         revoked,
+        identities: cert
+            .userids()
+            .map(|u| Identity {
+                user_id: String::from_utf8_lossy(u.userid().value()).into_owned(),
+                revoked: matches!(
+                    u.revocation_status(POLICY, None),
+                    openpgp::types::RevocationStatus::Revoked(_)
+                ),
+                certification: None,
+            })
+            .collect(),
     }
 }
 
@@ -157,11 +189,37 @@ pub fn generate(user_id: &str, passphrase: &str, kind: KeyKind, years_valid: Opt
     Ok(cert)
 }
 
-/// Unlock the primary secret key, which signs every change to a key.
-fn primary_signer(cert: &Cert, passphrase: &str) -> Result<openpgp::crypto::KeyPair> {
+#[derive(PartialEq)]
+enum SecretState {
+    Open,
+    Locked,
+    /// GnuPG's placeholder for offline and smartcard keys: no secret in it.
+    Stub,
+}
+
+fn secret_state(secret: &openpgp::packet::key::SecretKeyMaterial) -> SecretState {
     use openpgp::crypto::S2K;
     use openpgp::packet::key::SecretKeyMaterial;
-    const NO_PRIMARY: &str = "This copy of the key doesn't include its main secret key, so it can't be changed here. \
+    match secret {
+        SecretKeyMaterial::Unencrypted(_) => SecretState::Open,
+        SecretKeyMaterial::Encrypted(e) if matches!(e.s2k(), S2K::Private { .. } | S2K::Unknown { .. }) => {
+            SecretState::Stub
+        }
+        SecretKeyMaterial::Encrypted(_) => SecretState::Locked,
+    }
+}
+
+/// The newest signature wins and times have one-second resolution, so never
+/// sign in the same second as the signature being replaced.
+fn wait_past(newest: Option<SystemTime>) {
+    if newest.is_some_and(|t| unix(t) >= unix(SystemTime::now())) {
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+}
+
+/// Unlock the primary secret key, which signs every change to a key.
+fn primary_signer(cert: &Cert, passphrase: &str) -> Result<openpgp::crypto::KeyPair> {
+    const NO_PRIMARY: &str = "This copy of the key doesn't include its main secret key, which this needs. \
                               Use the computer, backup or smartcard that holds the main key.";
     let key = cert
         .primary_key()
@@ -169,13 +227,10 @@ fn primary_signer(cert: &Cert, passphrase: &str) -> Result<openpgp::crypto::KeyP
         .clone()
         .parts_into_secret()
         .map_err(|_| anyhow!(NO_PRIMARY))?;
-    let key = match key.secret() {
-        SecretKeyMaterial::Unencrypted(_) => key,
-        // GnuPG writes a stub like this for offline and smartcard keys.
-        SecretKeyMaterial::Encrypted(e) if matches!(e.s2k(), S2K::Private { .. } | S2K::Unknown { .. }) => {
-            bail!(NO_PRIMARY)
-        }
-        SecretKeyMaterial::Encrypted(_) => key
+    let key = match secret_state(key.secret()) {
+        SecretState::Open => key,
+        SecretState::Stub => bail!(NO_PRIMARY),
+        SecretState::Locked => key
             .decrypt_secret(&Password::from(passphrase))
             .map_err(|_| no_key_error(true, false, true, passphrase.is_empty()))?,
     };
@@ -203,16 +258,12 @@ pub fn set_expiration(cert: &Cert, passphrase: &str, expires: Option<SystemTime>
     }
     let mut signer = primary_signer(cert, passphrase)?;
 
-    // The newest self-signature wins and times have one-second resolution, so
-    // never sign in the same second as the signatures being replaced.
     let newest = cert
         .with_policy(POLICY, None)?
         .keys()
         .filter_map(|ka| ka.binding_signature().signature_creation_time())
         .max();
-    if newest.is_some_and(|t| unix(t) >= unix(SystemTime::now())) {
-        std::thread::sleep(Duration::from_millis(1100));
-    }
+    wait_past(newest);
 
     let now = SystemTime::now();
     let valid = cert.with_policy(POLICY, now)?;
@@ -271,6 +322,143 @@ pub fn set_expiration(cert: &Cert, passphrase: &str, expires: Option<SystemTime>
     Ok(updated)
 }
 
+/// Protect every secret in `cert` with `new`. `current` is the passphrase it
+/// has now, and is ignored if it has none.
+pub fn set_passphrase(cert: &Cert, current: &str, new: &str) -> Result<Cert> {
+    use openpgp::Packet;
+    if new.is_empty() {
+        bail!("Enter a new passphrase");
+    }
+    if !cert.is_tsk() {
+        bail!("This key has no secret part to protect");
+    }
+    let (current_pw, new_pw) = (Password::from(current), Password::from(new));
+    let mut packets: Vec<Packet> = Vec::new();
+    for ka in cert.keys().secret() {
+        let key = ka.key().clone();
+        let key = match secret_state(key.secret()) {
+            SecretState::Stub => continue,
+            SecretState::Open => key,
+            SecretState::Locked => key
+                .decrypt_secret(&current_pw)
+                .map_err(|_| no_key_error(true, false, true, current.is_empty()))?,
+        }
+        .encrypt_secret(&new_pw)?;
+        packets.push(if ka.primary() {
+            key.role_into_primary().into()
+        } else {
+            key.role_into_subordinate().into()
+        });
+    }
+    if packets.is_empty() {
+        bail!("This copy of the key only points to secrets kept elsewhere, such as on a smartcard");
+    }
+    Ok(cert.clone().insert_packets(packets)?.0)
+}
+
+/// How to certify someone's key.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CertifyOptions {
+    /// The user IDs to vouch for, exactly as they appear on the key.
+    pub user_ids: Vec<String>,
+    pub years_valid: Option<u64>,
+    /// Include the certification when the key is exported. Otherwise it
+    /// stays in this keyring.
+    pub share: bool,
+}
+
+/// State with `signer`'s key that `cert` belongs to the people it names.
+/// Certifying again replaces the earlier certification.
+pub fn certify(cert: &Cert, signer: &Cert, passphrase: &str, opts: &CertifyOptions) -> Result<Cert> {
+    use openpgp::packet::signature::SignatureBuilder;
+    use openpgp::types::{RevocationStatus, SignatureType};
+
+    if opts.user_ids.is_empty() {
+        bail!("Choose at least one name to certify");
+    }
+    for (c, whose) in [(cert, "This key"), (signer, "Your key")] {
+        if matches!(c.revocation_status(POLICY, None), RevocationStatus::Revoked(_)) {
+            bail!("{whose} is revoked");
+        }
+        if c.with_policy(POLICY, None)?.alive().is_err() {
+            bail!("{whose} has expired");
+        }
+    }
+    if !signer.with_policy(POLICY, None)?.primary_key().for_certification() {
+        bail!("Your key isn't allowed to certify other keys");
+    }
+    let mut pair = primary_signer(signer, passphrase)?;
+
+    let handle = signer.key_handle();
+    let mut newest = None;
+    let mut chosen = Vec::new();
+    for wanted in &opts.user_ids {
+        let ua = cert
+            .userids()
+            .find(|u| u.userid().value() == wanted.as_bytes())
+            .ok_or_else(|| anyhow!("{wanted} is not on this key"))?;
+        if matches!(ua.revocation_status(POLICY, None), RevocationStatus::Revoked(_)) {
+            bail!("{wanted} has been revoked on this key");
+        }
+        newest = newest.max(
+            ua.certifications()
+                .chain(ua.other_revocations())
+                .filter(|s| s.get_issuers().iter().any(|i| i.aliases(&handle)))
+                .filter_map(|s| s.signature_creation_time())
+                .max(),
+        );
+        chosen.push(ua.userid().clone());
+    }
+    wait_past(newest);
+
+    let now = SystemTime::now();
+    let mut sigs = Vec::new();
+    for uid in &chosen {
+        let mut b = SignatureBuilder::new(SignatureType::GenericCertification).set_signature_creation_time(now)?;
+        if let Some(y) = opts.years_valid.filter(|y| *y > 0) {
+            b = b.set_signature_validity_period(years(y))?;
+        }
+        if !opts.share {
+            b = b.set_exportable_certification(false)?;
+        }
+        sigs.push(b.sign_userid_binding(&mut pair, cert.primary_key().key(), uid)?);
+    }
+    Ok(cert.clone().insert_packets(sigs)?.0)
+}
+
+/// The best certification on `ua` made by one of `own`: one that still counts
+/// if there is one, otherwise the newest that expired.
+fn find_certification(cert: &Cert, ua: &UserIDAmalgamation, own: &[Cert]) -> Option<Certification> {
+    let pk = cert.primary_key().key();
+    own.iter()
+        .filter(|o| o.fingerprint() != cert.fingerprint())
+        .filter_map(|o| {
+            let (handle, signer) = (o.key_handle(), o.primary_key().key());
+            let by_me = |s: &&openpgp::packet::Signature| s.get_issuers().iter().any(|i| i.aliases(&handle));
+            let sig = ua
+                .certifications()
+                .filter(by_me)
+                .filter(|s| s.verify_userid_binding(signer, pk, ua.userid()).is_ok())
+                .max_by_key(|s| s.signature_creation_time())?;
+            let withdrawn = ua
+                .other_revocations()
+                .filter(by_me)
+                .filter(|s| s.verify_userid_revocation(signer, pk, ua.userid()).is_ok())
+                .any(|s| s.signature_creation_time() >= sig.signature_creation_time());
+            if withdrawn {
+                return None;
+            }
+            let expires = sig.signature_expiration_time();
+            Some(Certification {
+                by: o.fingerprint().to_hex(),
+                expires: expires.map(unix),
+                expired: expires.is_some_and(|e| e <= SystemTime::now()),
+            })
+        })
+        .max_by_key(|c| (!c.expired, c.expires.unwrap_or(u64::MAX)))
+}
+
 /// Parse every certificate found in `data` (armored or binary).
 pub fn parse_certs(data: &[u8]) -> Result<Vec<Cert>> {
     let mut out = Vec::new();
@@ -283,8 +471,9 @@ pub fn parse_certs(data: &[u8]) -> Result<Vec<Cert>> {
     Ok(out)
 }
 
+/// The key as others should get it: without certifications kept private.
 pub fn armored_public(cert: &Cert) -> Result<String> {
-    Ok(String::from_utf8(cert.armored().to_vec()?)?)
+    Ok(String::from_utf8(cert.armored().export_to_vec()?)?)
 }
 
 pub fn armored_secret(cert: &Cert) -> Result<String> {
@@ -327,7 +516,18 @@ impl Keystore {
     }
 
     pub fn list(&self) -> Result<Vec<KeyInfo>> {
-        Ok(self.all()?.iter().map(key_info).collect())
+        let certs = self.all()?;
+        let own: Vec<Cert> = certs.iter().filter(|c| c.is_tsk()).cloned().collect();
+        Ok(certs
+            .iter()
+            .map(|c| {
+                let mut info = key_info(c);
+                for (identity, ua) in info.identities.iter_mut().zip(c.userids()) {
+                    identity.certification = find_certification(c, &ua, &own);
+                }
+                info
+            })
+            .collect())
     }
 
     pub fn get(&self, fingerprint: &str) -> Result<Cert> {
@@ -369,6 +569,16 @@ impl Keystore {
     pub fn set_expiration(&self, fingerprint: &str, passphrase: &str, years_valid: Option<u64>) -> Result<Cert> {
         let expires = years_valid.filter(|y| *y > 0).map(|y| SystemTime::now() + years(y));
         self.save(set_expiration(&self.get(fingerprint)?, passphrase, expires)?)
+    }
+
+    /// Add a passphrase to one of your keys, or change the one it has.
+    pub fn set_passphrase(&self, fingerprint: &str, current: &str, new: &str) -> Result<Cert> {
+        self.save(set_passphrase(&self.get(fingerprint)?, current, new)?)
+    }
+
+    /// Certify someone's key with one of yours.
+    pub fn certify(&self, fingerprint: &str, signer: &str, passphrase: &str, opts: &CertifyOptions) -> Result<Cert> {
+        self.save(certify(&self.get(fingerprint)?, &self.get(signer)?, passphrase, opts)?)
     }
 
     pub fn delete(&self, fingerprint: &str) -> Result<()> {
@@ -900,6 +1110,77 @@ mod tests {
         let c = parse_certs(include_bytes!("../tests/fixtures/expired.subkeys.asc"))?.remove(0);
         let e = set_expiration(&c, "expired", None).unwrap_err();
         assert!(e.to_string().contains("main secret key"), "{e}");
+        Ok(())
+    }
+
+    #[test]
+    fn add_and_change_passphrase() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ks = Keystore::open(dir.path())?;
+        // Made by GnuPG without a passphrase, and in the OCB test's recipients.
+        let fp = ks.import(include_bytes!("../tests/fixtures/nopass.sec.asc"))?[0].fingerprint.clone();
+        assert!(!ks.list()?[0].has_passphrase);
+        assert!(ks.set_passphrase(&fp, "", "").is_err());
+
+        let msg = &include_bytes!("../tests/fixtures/ocb-mixed.gpg")[..];
+        let mut old = "";
+        for new in ["first one", "second one"] {
+            ks.set_passphrase(&fp, old, new)?;
+            assert!(ks.list()?[0].has_passphrase);
+            let stored = ks.get(&fp)?;
+            assert!(stored.keys().secret().all(|k| !k.key().has_unencrypted_secret()));
+            let e = decrypt_stream(msg, Vec::new(), &[stored.clone()], old).unwrap_err();
+            assert!(e.to_string().contains("passphrase"), "{e}");
+            let mut out = Vec::new();
+            decrypt_stream(msg, &mut out, &[stored], new)?;
+            assert_eq!(out, b"mixed recipients test\n");
+            old = new;
+        }
+        let e = ks.set_passphrase(&fp, "nope", "third one").unwrap_err();
+        assert!(e.to_string().contains("Wrong passphrase"), "{e}");
+        assert!(check_passphrase(&ks.get(&fp)?, "second one"));
+        Ok(())
+    }
+
+    #[test]
+    fn certify_and_certify_again() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ks = Keystore::open(dir.path())?;
+        let me = ks.save(generate("Me", "pw", KeyKind::Cv25519, None)?)?.fingerprint().to_hex();
+        let bob = generate("Bob <bob@example.org>", "b", KeyKind::Cv25519, Some(1))?;
+        ks.import(armored_public(&bob)?.as_bytes())?;
+        let bob = bob.fingerprint().to_hex();
+        let status = || -> Result<Option<Certification>> {
+            let k = ks.list()?.into_iter().find(|k| k.fingerprint == bob).unwrap();
+            Ok(k.identities[0].certification.clone())
+        };
+        let mut opts = CertifyOptions {
+            user_ids: vec!["Bob <bob@example.org>".into()],
+            years_valid: Some(1),
+            share: false,
+        };
+        assert!(status()?.is_none());
+        let e = ks.certify(&bob, &me, "nope", &opts).unwrap_err();
+        assert!(e.to_string().contains("Wrong passphrase"), "{e}");
+        assert!(ks.certify(&bob, &bob, "b", &opts).is_err());
+
+        ks.certify(&bob, &me, "pw", &opts)?;
+        let c = status()?.unwrap();
+        assert!(c.by == me && !c.expired && c.expires.is_some());
+        // Kept private: not in what we export.
+        let exported = parse_certs(armored_public(&ks.get(&bob)?)?.as_bytes())?.remove(0);
+        assert_eq!(exported.userids().next().unwrap().certifications().count(), 0);
+
+        // Again, straight away: the new one replaces it, and is shared.
+        opts.years_valid = None;
+        opts.share = true;
+        ks.certify(&bob, &me, "pw", &opts)?;
+        assert!(status()?.unwrap().expires.is_none());
+        let exported = parse_certs(armored_public(&ks.get(&bob)?)?.as_bytes())?.remove(0);
+        assert_eq!(exported.userids().next().unwrap().certifications().count(), 1);
+
+        opts.user_ids = vec!["Mallory".into()];
+        assert!(ks.certify(&bob, &me, "pw", &opts).is_err());
         Ok(())
     }
 

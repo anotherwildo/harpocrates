@@ -22,6 +22,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body { margin: 0; height: 100%; }
 body {
   font-family: "Inter", sans-serif;
@@ -139,6 +140,10 @@ dialog::backdrop { background: rgba(5, 3, 12, .65); }
 dialog form > label, .grid2 label { display: block; margin-bottom: 12px; color: var(--muted); font-size: 13px; }
 dialog form > label input, .grid2 select, dialog form > label select { margin-top: 5px; }
 .dlg-text { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 0 14px; }
+.dlg-fp { font-size: 12px; word-spacing: 0; background: var(--bg-2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 0 0 14px; }
+.ct-ids { max-height: 150px; overflow-y: auto; margin-bottom: 12px; }
+.ct-ids .check { margin-bottom: 6px; }
+.badge.good { color: var(--ok); border-color: #2f6b4e; }
 .dlg-text strong { color: var(--text); font-size: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
