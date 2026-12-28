@@ -100,6 +100,21 @@ async fn export_key_file(
 }
 
 #[tauri::command]
+async fn set_expiration(
+    state: State<'_, AppState>,
+    fingerprint: String,
+    passphrase: String,
+    years_valid: Option<u64>,
+) -> Result<core::KeyInfo, String> {
+    let ks = state.store()?;
+    blocking(move || {
+        let cert = ks.set_expiration(&fingerprint, &passphrase, years_valid).map_err(err)?;
+        Ok(core::key_info(&cert))
+    })
+    .await
+}
+
+#[tauri::command]
 async fn delete_key(state: State<'_, AppState>, fingerprint: String) -> Result<(), String> {
     let ks = state.store()?;
     blocking(move || ks.delete(&fingerprint).map_err(err)).await
@@ -166,6 +181,7 @@ fn main() {
             import_keys_file,
             export_public,
             export_key_file,
+            set_expiration,
             delete_key,
             encrypt_file,
             decrypt_file,

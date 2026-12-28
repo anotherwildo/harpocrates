@@ -76,6 +76,7 @@ function renderKeys() {
         <button class="btn small" data-act="copy">Copy public key</button>
         <button class="btn small" data-act="export">Export public…</button>
         ${k.has_secret ? `<button class="btn small" data-act="export-secret">Back up secret…</button>` : ""}
+        ${k.has_secret && !k.revoked ? `<button class="btn small" data-act="expiry">Change expiry…</button>` : ""}
         <button class="btn small danger" data-act="delete">Delete</button>
       </div>
     </div>`;
@@ -115,6 +116,9 @@ $("#key-list").addEventListener("click", async (e) => {
         toast(`Secret key backed up to ${baseName(path)}`);
         break;
       }
+      case "expiry":
+        openExpiry(key);
+        break;
       case "delete": {
         const msg = key.has_secret
           ? `Delete "${label}" including its SECRET key? Files encrypted to this key can never be opened again unless you have a backup.`
@@ -178,6 +182,42 @@ $("#nk-go").addEventListener("click", async (e) => {
     toast(String(e2), "err");
   } finally {
     $("#nk-pass").value = $("#nk-pass2").value = "";
+  }
+});
+
+// Change expiry
+function openExpiry(key) {
+  const { name, email } = splitUid(key.primary_user_id);
+  state.expiryFp = key.fingerprint;
+  $("#ex-name").textContent = email ? `${name} <${email}>` : name;
+  $("#ex-current").textContent = !key.expires ? "Doesn't expire now"
+    : `${key.expires < Date.now() / 1000 ? "Expired" : "Expires"} ${fmtDate(key.expires)}`;
+  $("#ex-years").value = "3";
+  $("#ex-pass").value = $("#ex-error").textContent = "";
+  $("#dlg-expiry").showModal();
+  $("#ex-pass").focus();
+}
+$("#form-expiry").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && e.target.tagName === "INPUT") { e.preventDefault(); $("#ex-go").click(); }
+});
+$("#dlg-expiry").addEventListener("close", () => ($("#ex-pass").value = ""));
+$("#ex-go").addEventListener("click", async (e) => {
+  e.preventDefault();
+  const go = $("#ex-go");
+  if (go.disabled) return;
+  $("#ex-error").textContent = "";
+  go.disabled = true;
+  try {
+    const info = await invoke("set_expiration", {
+      fingerprint: state.expiryFp, passphrase: $("#ex-pass").value, yearsValid: Number($("#ex-years").value) || null,
+    });
+    $("#dlg-expiry").close();
+    await loadKeys();
+    toast(`${info.expires ? `Key now expires ${fmtDate(info.expires)}` : "Key no longer expires"}. Share your public key again.`);
+  } catch (err) {
+    $("#ex-error").textContent = String(err);
+  } finally {
+    go.disabled = false;
   }
 });
 

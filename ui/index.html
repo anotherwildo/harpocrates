@@ -144,6 +144,30 @@
     </form>
   </dialog>
 
+  <!-- Change expiry dialog -->
+  <dialog id="dlg-expiry">
+    <form method="dialog" id="form-expiry">
+      <h2>Change expiry date</h2>
+      <p class="dlg-text"><strong id="ex-name"></strong><br /><span id="ex-current"></span></p>
+      <label>New expiry, counted from today
+        <select id="ex-years">
+          <option value="1">in 1 year</option>
+          <option value="2">in 2 years</option>
+          <option value="3" selected>in 3 years</option>
+          <option value="5">in 5 years</option>
+          <option value="0">never</option>
+        </select>
+      </label>
+      <label>Passphrase (leave empty if your key has none) <input id="ex-pass" type="password" autocomplete="off" /></label>
+      <p class="dlg-text">Your key and fingerprint stay the same. Afterwards, send your public key again to the people who use it, because their copy still has the old date.</p>
+      <p class="error" id="ex-error"></p>
+      <div class="dlg-actions">
+        <button class="btn" value="cancel" formnovalidate>Cancel</button>
+        <button class="btn primary" id="ex-go" value="ok">Change expiry</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- Paste key dialog -->
   <dialog id="dlg-paste">
     <form method="dialog">

@@ -6,6 +6,7 @@
 use std::fs::{self, File};
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde::Serialize;
@@ -59,7 +60,7 @@ pub enum KeyKind {
     Rsa4k,
 }
 
-fn unix(t: std::time::SystemTime) -> u64 {
+fn unix(t: SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
@@ -133,6 +134,10 @@ pub fn make_user_id(name: &str, email: &str) -> Result<String> {
     })
 }
 
+fn years(n: u64) -> Duration {
+    Duration::from_secs(n * 365 * 24 * 60 * 60)
+}
+
 /// Generate a new key pair. The secret key material is protected with
 /// `passphrase` (which must not be empty).
 pub fn generate(user_id: &str, passphrase: &str, kind: KeyKind, years_valid: Option<u64>) -> Result<Cert> {
@@ -143,15 +148,127 @@ pub fn generate(user_id: &str, passphrase: &str, kind: KeyKind, years_valid: Opt
         KeyKind::Cv25519 => CipherSuite::Cv25519,
         KeyKind::Rsa4k => CipherSuite::RSA4k,
     };
-    let validity = years_valid
-        .filter(|y| *y > 0)
-        .map(|y| std::time::Duration::from_secs(y * 365 * 24 * 60 * 60));
+    let validity = years_valid.filter(|y| *y > 0).map(years);
     let (cert, _rev) = CertBuilder::general_purpose(Some(user_id))
         .set_cipher_suite(suite)
         .set_validity_period(validity)
         .set_password(Some(Password::from(passphrase)))
         .generate()?;
     Ok(cert)
+}
+
+/// Unlock the primary secret key, which signs every change to a key.
+fn primary_signer(cert: &Cert, passphrase: &str) -> Result<openpgp::crypto::KeyPair> {
+    use openpgp::crypto::S2K;
+    use openpgp::packet::key::SecretKeyMaterial;
+    const NO_PRIMARY: &str = "This copy of the key doesn't include its main secret key, so it can't be changed here. \
+                              Use the computer, backup or smartcard that holds the main key.";
+    let key = cert
+        .primary_key()
+        .key()
+        .clone()
+        .parts_into_secret()
+        .map_err(|_| anyhow!(NO_PRIMARY))?;
+    let key = match key.secret() {
+        SecretKeyMaterial::Unencrypted(_) => key,
+        // GnuPG writes a stub like this for offline and smartcard keys.
+        SecretKeyMaterial::Encrypted(e) if matches!(e.s2k(), S2K::Private { .. } | S2K::Unknown { .. }) => {
+            bail!(NO_PRIMARY)
+        }
+        SecretKeyMaterial::Encrypted(_) => key
+            .decrypt_secret(&Password::from(passphrase))
+            .map_err(|_| no_key_error(true, false, true, passphrase.is_empty()))?,
+    };
+    key.into_keypair()
+}
+
+/// Make `cert` expire at `expires` (`None`: never). Works on keys that have
+/// already expired. Needs the passphrase of the primary secret key.
+///
+/// Subkeys get the same date, except revoked ones and ones that were left to
+/// expire before the primary key did (replaced by a newer subkey, usually).
+pub fn set_expiration(cert: &Cert, passphrase: &str, expires: Option<SystemTime>) -> Result<Cert> {
+    use openpgp::packet::signature::SignatureBuilder;
+    use openpgp::types::{RevocationStatus, SignatureType};
+    const DAY: Duration = Duration::from_secs(24 * 60 * 60);
+
+    if !cert.is_tsk() {
+        bail!("Only the owner of a key can change when it expires, because it takes the secret key");
+    }
+    if matches!(cert.revocation_status(POLICY, None), RevocationStatus::Revoked(_)) {
+        bail!("This key is revoked, so its expiry date can't be changed");
+    }
+    if expires.is_some_and(|e| e <= SystemTime::now()) {
+        bail!("Choose an expiry date in the future");
+    }
+    let mut signer = primary_signer(cert, passphrase)?;
+
+    // The newest self-signature wins and times have one-second resolution, so
+    // never sign in the same second as the signatures being replaced.
+    let newest = cert
+        .with_policy(POLICY, None)?
+        .keys()
+        .filter_map(|ka| ka.binding_signature().signature_creation_time())
+        .max();
+    if newest.is_some_and(|t| unix(t) >= unix(SystemTime::now())) {
+        std::thread::sleep(Duration::from_millis(1100));
+    }
+
+    let now = SystemTime::now();
+    let valid = cert.with_policy(POLICY, now)?;
+    let primary = valid.primary_key();
+    let mut sigs = primary.set_expiration_time(&mut signer, expires)?;
+    // Sequoia also puts the date in a signature directly on the key. GnuPG
+    // keys don't have one, and with it GnuPG and Kleopatra would ignore any
+    // later change made there. Only write it to replace an existing date.
+    let direct_has_date = primary
+        .direct_key_signature()
+        .is_ok_and(|s| s.key_validity_period().is_some());
+    if !direct_has_date && sigs.len() > 1 {
+        sigs.retain(|s| s.typ() != SignatureType::DirectKey);
+    }
+
+    let lapsed_early = |t: Option<SystemTime>| match (t, primary.key_expiration_time()) {
+        (Some(t), _) if t > now => false,
+        (Some(t), Some(p)) => t + DAY < p,
+        (Some(_), None) => true,
+        (None, _) => false,
+    };
+    let subkeys: Vec<_> = valid.keys().subkeys().revoked(false).collect();
+    let encrypts = |k: &ValidSubordinateKeyAmalgamation<_>| k.for_storage_encryption() || k.for_transport_encryption();
+    // If every encryption subkey lapsed early, bring back the newest one;
+    // otherwise the key still couldn't be used after this.
+    let revive = if subkeys.iter().any(|k| encrypts(k) && !lapsed_early(k.key_expiration_time())) {
+        None
+    } else {
+        subkeys
+            .iter()
+            .filter(|k| encrypts(k))
+            .max_by_key(|k| k.key().creation_time())
+            .map(|k| k.key().fingerprint())
+    };
+    for sub in &subkeys {
+        if lapsed_early(sub.key_expiration_time()) && revive != Some(sub.key().fingerprint()) {
+            continue;
+        }
+        let validity = expires
+            .map(|e| e.duration_since(sub.key().creation_time()))
+            .transpose()
+            .context("A subkey was created after that date")?;
+        // Starting from the current signature keeps a signing subkey's own
+        // counter-signature, so its secret isn't needed here.
+        let sig = SignatureBuilder::from(sub.binding_signature().clone())
+            .set_signature_creation_time(now)?
+            .set_key_validity_period(validity)?
+            .sign_subkey_binding(&mut signer, cert.primary_key().key(), sub.key())?;
+        sigs.push(sig);
+    }
+
+    let updated = cert.clone().insert_packets(sigs)?.0;
+    if key_info(&updated).expires != expires.map(unix) {
+        bail!("The new expiry date didn't take effect. Check that this computer's clock is right.");
+    }
+    Ok(updated)
 }
 
 /// Parse every certificate found in `data` (armored or binary).
@@ -246,6 +363,12 @@ impl Keystore {
             .into_iter()
             .map(|c| self.save(c).map(|c| key_info(&c)))
             .collect()
+    }
+
+    /// Make one of your keys expire `years_valid` years from now, or never.
+    pub fn set_expiration(&self, fingerprint: &str, passphrase: &str, years_valid: Option<u64>) -> Result<Cert> {
+        let expires = years_valid.filter(|y| *y > 0).map(|y| SystemTime::now() + years(y));
+        self.save(set_expiration(&self.get(fingerprint)?, passphrase, expires)?)
     }
 
     pub fn delete(&self, fingerprint: &str) -> Result<()> {
@@ -697,6 +820,86 @@ mod tests {
         bad[n - 30] ^= 1;
         let e = decrypt_stream(&bad[..], Vec::new(), &nopass, "").unwrap_err();
         assert!(e.to_string().contains("damaged"), "{e}");
+        Ok(())
+    }
+
+    fn subkey_expirations(cert: &Cert) -> Vec<Option<u64>> {
+        let valid = cert.with_policy(POLICY, None).unwrap();
+        valid.keys().subkeys().map(|k| k.key_expiration_time().map(unix)).collect()
+    }
+
+    #[test]
+    fn change_expiration() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let ks = Keystore::open(dir.path())?;
+        let me = ks.save(generate("Me <me@example.org>", "pw", KeyKind::Cv25519, Some(1))?)?;
+        let fp = me.fingerprint().to_hex();
+        let before = key_info(&me).expires.unwrap();
+
+        let e = ks.set_expiration(&fp, "nope", Some(5)).unwrap_err();
+        assert!(e.to_string().contains("Wrong passphrase"), "{e}");
+        let e = ks.set_expiration(&fp, "", Some(5)).unwrap_err();
+        assert!(e.to_string().contains("Enter its passphrase"), "{e}");
+        assert_eq!(key_info(&ks.get(&fp)?).expires, Some(before));
+
+        // Changes made right after one another all take effect, and are saved.
+        for years in [Some(5), Some(2), None, Some(3)] {
+            ks.set_expiration(&fp, "pw", years)?;
+            let stored = ks.get(&fp)?;
+            let expires = key_info(&stored).expires;
+            assert_eq!(expires.is_some(), years.is_some());
+            if let (Some(e), Some(y)) = (expires, years) {
+                assert!(e.abs_diff(unix(SystemTime::now()) + y * 365 * 86400) < 60);
+            }
+            assert_eq!(subkey_expirations(&stored), [expires, expires]);
+            assert!(stored.is_tsk() && check_passphrase(&stored, "pw") && !check_passphrase(&stored, "nope"));
+        }
+
+        // Someone with the old public key gets the new date by importing again.
+        let theirs = Keystore::open(dir.path().join("theirs"))?;
+        theirs.import(armored_public(&me)?.as_bytes())?;
+        let got = theirs.import(armored_public(&ks.get(&fp)?)?.as_bytes())?;
+        assert_eq!(got[0].expires, key_info(&ks.get(&fp)?).expires);
+        let e = theirs.set_expiration(&fp, "pw", Some(1)).unwrap_err();
+        assert!(e.to_string().contains("Only the owner"), "{e}");
+        Ok(())
+    }
+
+    /// A GnuPG 2.4 key that expired in 2025, with an encryption subkey that was
+    /// replaced and left to expire in 2024. See tests/fixtures/README.md.
+    #[test]
+    fn renew_expired_gnupg_key() -> Result<()> {
+        let old = parse_certs(include_bytes!("../tests/fixtures/expired.sec.asc"))?.remove(0);
+        let expired = subkey_expirations(&old);
+        assert!(!key_info(&old).can_encrypt);
+
+        let expires = SystemTime::now() + years(2);
+        let new = set_expiration(&old, "expired", Some(expires))?;
+        let info = key_info(&new);
+        assert_eq!(info.expires, Some(unix(expires)));
+        assert!(info.can_encrypt);
+        // Everything is renewed except the replaced subkey (2024-06-01).
+        let replaced = Some(1717200000);
+        assert!(expired.contains(&replaced));
+        let want: Vec<_> = expired.iter().map(|e| if *e == replaced { *e } else { Some(unix(expires)) }).collect();
+        assert_eq!(subkey_expirations(&new), want);
+        // No signature that would stop GnuPG from changing the date later.
+        assert_eq!(new.primary_key().self_signatures().count(), 0);
+
+        let mut ct = Vec::new();
+        encrypt_stream(&b"renewed"[..], &mut ct, &[new.clone()], false, None)?;
+        let mut out = Vec::new();
+        decrypt_stream(&ct[..], &mut out, &[new], "expired")?;
+        assert_eq!(out, b"renewed");
+        Ok(())
+    }
+
+    /// The same key exported with `gpg --export-secret-subkeys`.
+    #[test]
+    fn offline_primary_key_is_explained() -> Result<()> {
+        let c = parse_certs(include_bytes!("../tests/fixtures/expired.subkeys.asc"))?.remove(0);
+        let e = set_expiration(&c, "expired", None).unwrap_err();
+        assert!(e.to_string().contains("main secret key"), "{e}");
         Ok(())
     }
 

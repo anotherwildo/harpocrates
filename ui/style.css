@@ -137,7 +137,9 @@ dialog {
 }
 dialog::backdrop { background: rgba(5, 3, 12, .65); }
 dialog form > label, .grid2 label { display: block; margin-bottom: 12px; color: var(--muted); font-size: 13px; }
-dialog form > label input, .grid2 select { margin-top: 5px; }
+dialog form > label input, .grid2 select, dialog form > label select { margin-top: 5px; }
+.dlg-text { color: var(--muted); font-size: 13px; line-height: 1.5; margin: 0 0 14px; }
+.dlg-text strong { color: var(--text); font-size: 14px; }
 .grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .error { color: var(--danger); min-height: 1em; margin: 4px 0; font-size: 13px; }
