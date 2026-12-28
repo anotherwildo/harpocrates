@@ -3,7 +3,7 @@
 # downloads the Rust crates pinned in Cargo.lock, so it runs with networking on.
 # The interface (ui/) is plain HTML and JavaScript, so no Node.js is needed:
 # cargo builds it in with Tauri's custom-protocol feature.
-%global fallback_version 0.1.1
+%global fallback_version 0.2.0
 %global debug_package %{nil}
 
 Name:           harpocrates
@@ -55,5 +55,8 @@ cargo test --release --locked -p harpocrates-core
 %{_datadir}/icons/hicolor/*/apps/harpocrates.png
 
 %changelog
+* Mon Dec 28 2026 anotherwildo - 0.2.0-1
+- Change when a key expires, add or change its passphrase, certify public keys
+
 * Thu Dec 24 2026 anotherwildo - 0.1.1-1
 - Packaged for Fedora
